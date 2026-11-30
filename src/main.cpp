@@ -1,6 +1,7 @@
 #include <WiFi.h>
 #include <PubSubClient.h>
 #include <ArduinoJson.h>
+#include <Adafruit_ADS1X15.h>
 #include <OneWire.h>
 #include <DallasTemperature.h>
 #include <DHT.h>
@@ -10,6 +11,7 @@
 #include "pins.h"
 #include "species_rules.h"
 #include "operation_profile.h"
+#include "sensor_calibration.h"
 
 WiFiClient espClient;
 PubSubClient mqtt_client(espClient);
@@ -18,14 +20,19 @@ OneWire oneWire(ONE_WIRE_BUS);
 DallasTemperature waterTemp(&oneWire);
 DHT dht(DHTPIN, DHTTYPE);
 BH1750 lightMeter;
+Adafruit_ADS1115 sensor_adc;
+bool sensor_adc_initialized = false;
 
 struct SensorData {
   float water_temp;
   float air_temp;
   float air_humidity;
   float ph;
+  float ph_voltage;
   float turbidity;
+  float turbidity_voltage;
   float do_value;
+  float do_voltage;
   float co2;
   float light;
   uint32_t last_read;
@@ -89,6 +96,66 @@ char block_summary[256] = "All profile conditions satisfied";
 char production_block_summary[256] = "All profile conditions satisfied";
 char active_reminder[64] = "ready";
 
+namespace {
+constexpr uint8_t kRelayShiftOrder[8] = {7, 6, 5, 4, 3, 2, 1, 0};
+uint8_t relay_output_state = 0;
+
+void write_board_relays(uint8_t state) {
+  for (uint8_t i = 0; i < 8; ++i) {
+    const bool relay_on = (state & (1U << kRelayShiftOrder[i])) != 0;
+    digitalWrite(RELAY_SHIFT_DATA_PIN, relay_on ? LOW : HIGH);
+    digitalWrite(RELAY_SHIFT_CLOCK_PIN, HIGH);
+    digitalWrite(RELAY_SHIFT_CLOCK_PIN, LOW);
+  }
+
+  digitalWrite(RELAY_SHIFT_LATCH_PIN, LOW);
+  digitalWrite(RELAY_SHIFT_LATCH_PIN, HIGH);
+}
+
+void sync_board_relays() {
+  relay_output_state = 0;
+  if (outputs.pump) {
+    relay_output_state |= 1U << PUMP_RELAY_CHANNEL;
+  }
+  if (outputs.aerator) {
+    relay_output_state |= 1U << AERATOR_RELAY_CHANNEL;
+  }
+  if (outputs.circulation) {
+    relay_output_state |= 1U << CIRCULATION_RELAY_CHANNEL;
+  }
+  if (outputs.feeder) {
+    relay_output_state |= 1U << FEEDER_RELAY_CHANNEL;
+  }
+  write_board_relays(relay_output_state);
+}
+
+void initialize_board_relays() {
+  pinMode(RELAY_SHIFT_CLOCK_PIN, OUTPUT);
+  pinMode(RELAY_SHIFT_LATCH_PIN, OUTPUT);
+  pinMode(RELAY_SHIFT_DATA_PIN, OUTPUT);
+  pinMode(RELAY_OUTPUT_ENABLE_PIN, OUTPUT);
+  pinMode(RELAY_INPUT_DATA_PIN, INPUT);
+
+  digitalWrite(RELAY_OUTPUT_ENABLE_PIN, HIGH);
+  digitalWrite(RELAY_SHIFT_CLOCK_PIN, LOW);
+  digitalWrite(RELAY_SHIFT_LATCH_PIN, HIGH);
+  digitalWrite(RELAY_SHIFT_DATA_PIN, HIGH);
+  write_board_relays(0);
+  digitalWrite(RELAY_OUTPUT_ENABLE_PIN, LOW);
+}
+
+bool read_adc_voltage(uint8_t channel, float& voltage) {
+  if (!sensor_adc_initialized || channel > 3) {
+    return false;
+  }
+
+  const int16_t raw = sensor_adc.readADC_SingleEnded(channel);
+  voltage = sensor_adc.computeVolts(raw);
+  return raw >= 0 && isfinite(voltage) &&
+         voltage >= 0.0f && voltage <= ADS1115_INPUT_MAX_VOLTAGE;
+}
+}  // namespace
+
 void setup_wifi();
 void reconnect_mqtt();
 void publish_mqtt_discovery();
@@ -142,19 +209,24 @@ void setup() {
   copy_text(current_mode, sizeof(current_mode), DEFAULT_MODE);
   copy_text(current_species, sizeof(current_species), "Rô Phi");
 
-  pinMode(PUMP_PIN, OUTPUT);
-  pinMode(AERATOR_PIN, OUTPUT);
-  pinMode(CIRCULATION_PIN, OUTPUT);
-  pinMode(FEEDER_PIN, OUTPUT);
-  digitalWrite(PUMP_PIN, LOW);
-  digitalWrite(AERATOR_PIN, LOW);
-  digitalWrite(CIRCULATION_PIN, LOW);
-  digitalWrite(FEEDER_PIN, LOW);
+  initialize_board_relays();
 
   Serial.println("[INIT] Initializing sensors...");
   waterTemp.begin();
   dht.begin();
   Wire.begin(I2C_SDA, I2C_SCL);
+
+  sensor_adc.setGain(GAIN_ONE);
+  sensor_adc_initialized = sensor_adc.begin(ADS1115_I2C_ADDRESS, &Wire);
+  if (sensor_adc_initialized) {
+    Serial.println("[OK] ADS1115 initialized at 0x48");
+  } else {
+    Serial.println("[ERROR] ADS1115 not found; pH, DO, and turbidity are unavailable");
+  }
+  if (!PH_CALIBRATION_ENABLED || !DO_CALIBRATION_ENABLED ||
+      !TURBIDITY_CALIBRATION_ENABLED) {
+    Serial.println("[WARN] Sensor calibration is incomplete; production remains blocked");
+  }
 
   if (lightMeter.begin(BH1750::CONTINUOUS_HIGH_RES_MODE)) {
     Serial.println("[OK] BH1750 Light Sensor initialized");
@@ -467,10 +539,42 @@ void read_sensors() {
     sensors.light = 0;
   }
 
-  sensors.ph = (analogRead(PH_PIN) / 4095.0f) * 14.0f;
-  sensors.turbidity = analogRead(TURBIDITY_PIN);
-  sensors.do_value = (analogRead(DO_PIN) / 4095.0f) * 20.0f;
-  sensors.co2 = (analogRead(CO2_PIN) / 4095.0f) * 10.0f;
+  sensors.ph = 0.0f;
+  sensors.ph_voltage = -1.0f;
+  sensors.do_value = 0.0f;
+  sensors.do_voltage = -1.0f;
+  sensors.turbidity = -1.0f;
+  sensors.turbidity_voltage = -1.0f;
+  sensors.co2 = 0.0f;
+
+  float voltage = 0.0f;
+  if (read_adc_voltage(TURBIDITY_ADC_CHANNEL, voltage)) {
+    sensors.turbidity_voltage = voltage;
+    sensors.turbidity = voltage * 4095.0f / ADS1115_INPUT_MAX_VOLTAGE;
+  }
+
+  if (read_adc_voltage(PH_ADC_CHANNEL, voltage)) {
+    sensors.ph_voltage = voltage;
+#if PH_CALIBRATION_ENABLED
+    calculatePHFromVoltage(voltage,
+                           PH_CAL_POINT1_VOLTAGE,
+                           PH_CAL_POINT1_VALUE,
+                           PH_CAL_POINT2_VOLTAGE,
+                           PH_CAL_POINT2_VALUE,
+                           sensors.ph);
+#endif
+  }
+
+  if (read_adc_voltage(DO_ADC_CHANNEL, voltage)) {
+    sensors.do_voltage = voltage;
+#if DO_CALIBRATION_ENABLED
+    calculateDissolvedOxygen(voltage,
+                             DO_ZERO_VOLTAGE,
+                             DO_SATURATION_VOLTAGE,
+                             sensors.water_temp,
+                             sensors.do_value);
+#endif
+  }
   sensors.last_read = millis();
 
   Serial.println("===== SENSOR READINGS =====");
@@ -479,14 +583,20 @@ void read_sensors() {
   Serial.println("°C");
   Serial.print("pH: ");
   Serial.println(sensors.ph);
+  Serial.print("pH voltage: ");
+  Serial.println(sensors.ph_voltage, 3);
   Serial.print("DO: ");
   Serial.print(sensors.do_value);
   Serial.println(" mg/L");
+  Serial.print("DO voltage: ");
+  Serial.println(sensors.do_voltage, 3);
   Serial.print("CO2: ");
   Serial.print(sensors.co2);
   Serial.println(" ppm");
   Serial.print("Turbidity: ");
   Serial.println(sensors.turbidity);
+  Serial.print("Turbidity voltage: ");
+  Serial.println(sensors.turbidity_voltage, 3);
   Serial.print("Air Temp: ");
   Serial.print(sensors.air_temp);
   Serial.println("°C");
@@ -502,9 +612,12 @@ void evaluate_conditions() {
   const SpeciesRule* rule = getSpeciesRule(current_species);
 
   conditions.water_temp_valid = sensors.water_temp > 0.0f && sensors.water_temp <= 60.0f;
-  conditions.ph_valid = sensors.ph > 0.0f && sensors.ph <= 14.0f;
-  conditions.do_valid = sensors.do_value > 0.0f && sensors.do_value <= 20.0f;
-  conditions.turbidity_valid = sensors.turbidity >= 0.0f && sensors.turbidity <= 4095.0f;
+  conditions.ph_valid = PH_CALIBRATION_ENABLED &&
+                        sensors.ph > 0.0f && sensors.ph <= 14.0f;
+  conditions.do_valid = DO_CALIBRATION_ENABLED &&
+                        sensors.do_value > 0.0f && sensors.do_value <= 20.0f;
+  conditions.turbidity_valid = TURBIDITY_CALIBRATION_ENABLED &&
+                               sensors.turbidity >= 0.0f && sensors.turbidity <= 4095.0f;
   conditions.required_sensors_valid = conditions.water_temp_valid && conditions.ph_valid && conditions.do_valid && conditions.turbidity_valid;
   conditions.sensor_fault_active = !conditions.required_sensors_valid;
 
@@ -683,17 +796,14 @@ void apply_species_rules() {
 void set_output(const char* name, bool state) {
   if (strcmp(name, "pump") == 0) {
     outputs.pump = state;
-    digitalWrite(PUMP_PIN, state ? HIGH : LOW);
   } else if (strcmp(name, "aerator") == 0) {
     outputs.aerator = state;
-    digitalWrite(AERATOR_PIN, state ? HIGH : LOW);
   } else if (strcmp(name, "circulation") == 0) {
     outputs.circulation = state;
-    digitalWrite(CIRCULATION_PIN, state ? HIGH : LOW);
   } else if (strcmp(name, "feeder") == 0) {
     outputs.feeder = state;
-    digitalWrite(FEEDER_PIN, state ? HIGH : LOW);
   }
+  sync_board_relays();
 
   Serial.print("[OUTPUT] ");
   Serial.print(name);

@@ -51,13 +51,35 @@ Edit `include/app_config.h`:
 
 ### 3. Build & Upload
 ```bash
-platformio run -e esp32dev -t upload
+platformio run -e dc812 -t upload
 ```
 
 ### 4. Monitor Serial Output
 ```bash
 platformio device monitor -b 115200
 ```
+
+### DC812 Relay Board
+
+The `dc812` PlatformIO environment targets the ESP32 Relay X8 Modbus
+(303E32DC812) board. Its relay outputs are driven through the board's 74HC595
+shift register; the firmware maps pump, aerator, circulation pump, and feeder
+to relay channels 1–4 (channels 0–3 in code). Change the `*_RELAY_CHANNEL`
+definitions in `include/pins.h` if your wiring differs.
+
+The sensor wiring used by this firmware is:
+
+- DS18B20 DATA to GPIO23, with a 4.7 kOhm pull-up to 3.3V.
+- ADS1115 SDA/SCL to GPIO21/GPIO22, address `0x48`.
+- ADS1115 A0: turbidity, A1: pH, A2: dissolved oxygen.
+- Power the ADS1115 from 3.3V and keep each analog input within 0–3.3V.
+
+The board's IN1–IN8 terminals are opto-isolated 5–24V digital inputs; they are
+not analog sensor inputs. Sensor calibration is disabled by default in
+`include/app_config.h`, so the firmware reports raw voltages but will not
+permit no-load or production operation until pH, DO, and turbidity have been
+calibrated and their enable flags are set. Keep `SENSOR_TEST_MODE` enabled
+while commissioning and test relays without connected loads first.
 
 ## System Architecture
 

@@ -4,7 +4,7 @@
 
 ### Specifications
 - Sensor: Dallas DS18B20
-- Protocol: 1-Wire (GPIO4)
+- Protocol: 1-Wire (GPIO23 on DC812)
 - Resolution: 12-bit
 - Accuracy: ±0.5°C (-10 to 85°C)
 - Response Time: ~750ms
@@ -15,7 +15,7 @@
 DS18B20
   ├─ VCC (Red) → 3.3V or 5V
   ├─ GND (Black) → GND
-  └─ DATA (Yellow) → GPIO4 (with 4.7k pull-up to VCC)
+  └─ DATA (Yellow) → GPIO23 (with 4.7k pull-up to 3.3V)
 ```
 
 ### Calibration
@@ -38,10 +38,10 @@ sensor.setCalibrationOffset(offset_degrees_C);
 
 ### Wiring
 ```
-PH Electrode → Amplifier → ADS1115 A0
+PH Electrode → Amplifier → ADS1115 A1
   ├─ VCC → 3.3V
   ├─ GND → GND
-  └─ OUT → ADS1115 A0
+  └─ OUT → ADS1115 A1
 
 ADS1115 → ESP32
   ├─ VCC → 3.3V
@@ -50,19 +50,24 @@ ADS1115 → ESP32
   └─ SCL → GPIO22
 ```
 
+DC812 firmware mapping: ADS1115 address `0x48`, SDA/SCL to GPIO21/GPIO22,
+turbidity on A0, pH on A1, and dissolved oxygen on A2. Power the ADS1115 at
+3.3V and do not allow any analog input to exceed 3.3V.
+
 ### Calibration (Two-Point)
 
 Must do two-point calibration before use:
 
 1. **Calibration Point 1 (pH 7.0 or 6.86)**
    - Place electrode in buffer solution pH 7.0
-   - Record voltage reading
-   - Call: `sensor.setCalibrationPoint1(voltage, 7.0)`
+   - Record the voltage printed by the firmware.
 
 2. **Calibration Point 2 (pH 4.0 or 10.0)**
    - Place electrode in second buffer solution
-   - Record voltage reading
-   - Call: `sensor.setCalibrationPoint2(voltage, 4.0)` or `(voltage, 10.0)`
+   - Record the voltage printed by the firmware.
+
+Enter both voltage/pH pairs in `include/app_config.h`, then set
+`PH_CALIBRATION_ENABLED` to `1`.
 
 ### Maintenance
 - Storage: Keep electrode in storage solution
@@ -81,10 +86,10 @@ Must do two-point calibration before use:
 
 ### Wiring
 ```
-DO Probe → Amplifier → ADS1115 A1
+DO Probe → Amplifier → ADS1115 A2
   ├─ VCC → 3.3V or 5V
   ├─ GND → GND
-  └─ OUT → ADS1115 A1
+  └─ OUT → ADS1115 A2
 ```
 
 ### Calibration (Two-Point Recommended)
@@ -92,18 +97,25 @@ DO Probe → Amplifier → ADS1115 A1
 1. **Zero Calibration (0% DO)**
    - Use nitrogen gas or boiled water
    - Record voltage
-   - Call: `sensor.setCalibrationPoints(voltage, 0.0, ...)`
+   - Record the zero-oxygen voltage printed by the firmware.
 
 2. **Span Calibration (100% DO)**
    - Expose probe to air-saturated water
    - Record voltage at 100% saturation
    - Note: 100% varies by temperature and altitude
-   - At sea level, 25°C: ~8.6 mg/L
+   - At sea level, 25°C: about 8.2 mg/L for freshwater
 
-### Temperature Compensation
-```cpp
-sensor.setWaterTemperature(25.5);  // For accurate DO calculation
-```
+Set `DO_ZERO_VOLTAGE` and `DO_SATURATION_VOLTAGE` in
+`include/app_config.h`, then set `DO_CALIBRATION_ENABLED` to `1`. The firmware
+uses a freshwater, sea-level temperature estimate to convert saturation
+percentage to mg/L; follow the probe manufacturer's procedure where it differs.
+
+### Turbidity calibration
+
+The firmware reads the A0 voltage and maps 0–3.3V to 0–4095 ADC counts. Verify
+the clean-water and expected high-turbidity readings, then tune the
+species-specific `turbidity_max` values in `include/species_rules.h`. Set
+`TURBIDITY_CALIBRATION_ENABLED` to `1` only after verifying these thresholds.
 
 ## Water Level Sensor
 
@@ -119,7 +131,7 @@ sensor.setWaterTemperature(25.5);  // For accurate DO calculation
 Water Level Sensor
   ├─ VCC → 5V
   ├─ GND → GND
-  └─ OUT → GPIO34 or ADS1115 A2
+  └─ OUT → an unused ADS1115 channel (not available in the current DC812 mapping)
 ```
 
 ### Calibration

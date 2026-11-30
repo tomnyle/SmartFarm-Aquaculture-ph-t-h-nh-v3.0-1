@@ -15,22 +15,12 @@ The Aquaculture Controller is designed to manage family pond conditions autonomo
 
 ```
     ESP32 Microcontroller
-    ├── 1-Wire Bus (GPIO4)
+    ├── 1-Wire Bus (GPIO23)
     │   └── DS18B20 Temperature Sensor
     ├── I2C Bus (GPIO21/22)
-    │   ├── ADS1115 #1 (pH & DO)
-    │   └── ADS1115 #2 (optional, future expansion)
-    ├── Analog Input (GPIO34)
-    │   └── Water Level Sensor
-    └── GPIO Digital Outputs (GPIO32-27, 14, 12-13)
-        ├── Relay 1: Aerator
-        ├── Relay 2: Water Pump
-        ├── Relay 3: Circulation
-        ├── Relay 4: Feeder
-        ├── Relay 5: Valve
-        ├── Relay 6: Light
-        ├── Relay 7: Spare 1
-        └── Relay 8: Spare 2
+    │   └── ADS1115 (A0 turbidity, A1 pH, A2 DO)
+    └── 74HC595 Shift Register (GPIO25/26/33)
+        └── 8 Relay Outputs
 ```
 
 ## Software Architecture

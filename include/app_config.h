@@ -23,6 +23,27 @@
 #define MQTT_CLIENT_ID "ESP32_AQUACULTURE"
 #define MQTT_RECONNECT_INTERVAL 5000
 
+// ==================== DC812 SENSOR ADC ====================
+// ADS1115: turbidity=A0, pH=A1, dissolved oxygen=A2, address 0x48.
+#define ADS1115_I2C_ADDRESS 0x48
+#define TURBIDITY_ADC_CHANNEL 0
+#define PH_ADC_CHANNEL 1
+#define DO_ADC_CHANNEL 2
+#define ADS1115_INPUT_MAX_VOLTAGE 3.3f
+
+// Keep disabled until calibration values have been measured on the installed probes.
+#define PH_CALIBRATION_ENABLED 0
+#define PH_CAL_POINT1_VOLTAGE 0.0f
+#define PH_CAL_POINT1_VALUE 7.0f
+#define PH_CAL_POINT2_VOLTAGE 0.0f
+#define PH_CAL_POINT2_VALUE 4.0f
+
+#define DO_CALIBRATION_ENABLED 0
+#define DO_ZERO_VOLTAGE 0.0f
+#define DO_SATURATION_VOLTAGE 0.0f
+
+#define TURBIDITY_CALIBRATION_ENABLED 0
+
 // ==================== HOME ASSISTANT MQTT DISCOVERY ====================
 #define HA_DISCOVERY_PREFIX "homeassistant"
 #define HA_DISCOVERY_ENABLED true
