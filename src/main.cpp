@@ -6,18 +6,24 @@
 #include <DHT.h>
 #include <Wire.h>
 #include <BH1750.h>
+#include <Adafruit_ADS1X15.h>
+#include <math.h>
 #include "app_config.h"
 #include "pins.h"
+#include "relay_manager.h"
 #include "species_rules.h"
 #include "operation_profile.h"
 
 WiFiClient espClient;
 PubSubClient mqtt_client(espClient);
+RelayManager relay_manager;
 
 OneWire oneWire(ONE_WIRE_BUS);
 DallasTemperature waterTemp(&oneWire);
 DHT dht(DHTPIN, DHTTYPE);
 BH1750 lightMeter;
+Adafruit_ADS1115 analogConverter;
+bool analog_converter_available = false;
 
 struct SensorData {
   float water_temp;
@@ -36,6 +42,10 @@ struct OutputState {
   bool aerator;
   bool circulation;
   bool feeder;
+  bool valve;
+  bool light;
+  bool spare1;
+  bool spare2;
 };
 
 struct ConditionState {
@@ -142,19 +152,19 @@ void setup() {
   copy_text(current_mode, sizeof(current_mode), DEFAULT_MODE);
   copy_text(current_species, sizeof(current_species), "Rô Phi");
 
-  pinMode(PUMP_PIN, OUTPUT);
-  pinMode(AERATOR_PIN, OUTPUT);
-  pinMode(CIRCULATION_PIN, OUTPUT);
-  pinMode(FEEDER_PIN, OUTPUT);
-  digitalWrite(PUMP_PIN, LOW);
-  digitalWrite(AERATOR_PIN, LOW);
-  digitalWrite(CIRCULATION_PIN, LOW);
-  digitalWrite(FEEDER_PIN, LOW);
+  relay_manager.begin();
 
   Serial.println("[INIT] Initializing sensors...");
   waterTemp.begin();
   dht.begin();
   Wire.begin(I2C_SDA, I2C_SCL);
+
+  analog_converter_available = analogConverter.begin(ADS1115_I2C_ADDRESS, &Wire);
+  if (analog_converter_available) {
+    Serial.println("[OK] ADS1115 initialized");
+  } else {
+    Serial.println("[WARN] ADS1115 not found; pH and DO readings are invalid");
+  }
 
   if (lightMeter.begin(BH1750::CONTINUOUS_HIGH_RES_MODE)) {
     Serial.println("[OK] BH1750 Light Sensor initialized");
@@ -267,6 +277,10 @@ void reconnect_mqtt() {
     mqtt_client.subscribe(MQTT_TOPIC_CONTROL_AERATOR);
     mqtt_client.subscribe(MQTT_TOPIC_CONTROL_CIRCULATION);
     mqtt_client.subscribe(MQTT_TOPIC_CONTROL_FEEDER);
+    mqtt_client.subscribe(MQTT_TOPIC_CONTROL_VALVE);
+    mqtt_client.subscribe(MQTT_TOPIC_CONTROL_LIGHT);
+    mqtt_client.subscribe(MQTT_TOPIC_CONTROL_SPARE1);
+    mqtt_client.subscribe(MQTT_TOPIC_CONTROL_SPARE2);
     mqtt_client.subscribe(MQTT_TOPIC_CONTROL_MODE);
     mqtt_client.subscribe(MQTT_TOPIC_CONFIG_SPECIES);
     mqtt_client.subscribe(MQTT_TOPIC_CONTROL_OPERATION_PROFILE);
@@ -304,6 +318,10 @@ void publish_mqtt_discovery() {
   publish_discovery_switch("aquaculture_aerator", "Aquaculture Aerator", MQTT_TOPIC_AERATOR, MQTT_TOPIC_CONTROL_AERATOR, "mdi:air-purifier");
   publish_discovery_switch("aquaculture_circulation", "Aquaculture Circulation", MQTT_TOPIC_CIRCULATION, MQTT_TOPIC_CONTROL_CIRCULATION, "mdi:water-pump");
   publish_discovery_switch("aquaculture_feeder", "Aquaculture Feeder", MQTT_TOPIC_FEEDER, MQTT_TOPIC_CONTROL_FEEDER, "mdi:fish-food");
+  publish_discovery_switch("aquaculture_valve", "Aquaculture Valve", MQTT_TOPIC_VALVE, MQTT_TOPIC_CONTROL_VALVE, "mdi:valve");
+  publish_discovery_switch("aquaculture_light_relay", "Aquaculture Light Relay", MQTT_TOPIC_OUTPUT_LIGHT, MQTT_TOPIC_CONTROL_LIGHT, "mdi:lightbulb");
+  publish_discovery_switch("aquaculture_spare1", "Aquaculture Spare Relay 1", MQTT_TOPIC_SPARE1, MQTT_TOPIC_CONTROL_SPARE1, "mdi:toggle-switch");
+  publish_discovery_switch("aquaculture_spare2", "Aquaculture Spare Relay 2", MQTT_TOPIC_SPARE2, MQTT_TOPIC_CONTROL_SPARE2, "mdi:toggle-switch");
   publish_discovery_switch("aquaculture_livestock_present", "Aquaculture Livestock Confirmation", MQTT_TOPIC_LIVESTOCK_PRESENT_STATE, MQTT_TOPIC_CONTROL_LIVESTOCK_PRESENT, "mdi:fish");
 
   publish_discovery_select("aquaculture_mode", "Aquaculture Mode", MQTT_TOPIC_MODE_STATE, MQTT_TOPIC_CONTROL_MODE, "mdi:cog", mode_options, 4, "config");
@@ -349,30 +367,23 @@ void mqtt_callback(char* topic, byte* payload, unsigned int length) {
   Serial.print(" = ");
   Serial.println(message);
 
-  if (strcmp(topic, MQTT_TOPIC_CONTROL_PUMP) == 0) {
-    copy_text(current_mode, sizeof(current_mode), "MANUAL");
-    handle_output_command("pump", message == "ON");
-    publish_output_state();
-    return;
-  }
+  const char* output_name = nullptr;
+  if (strcmp(topic, MQTT_TOPIC_CONTROL_PUMP) == 0) output_name = "pump";
+  else if (strcmp(topic, MQTT_TOPIC_CONTROL_AERATOR) == 0) output_name = "aerator";
+  else if (strcmp(topic, MQTT_TOPIC_CONTROL_CIRCULATION) == 0) output_name = "circulation";
+  else if (strcmp(topic, MQTT_TOPIC_CONTROL_FEEDER) == 0) output_name = "feeder";
+  else if (strcmp(topic, MQTT_TOPIC_CONTROL_VALVE) == 0) output_name = "valve";
+  else if (strcmp(topic, MQTT_TOPIC_CONTROL_LIGHT) == 0) output_name = "light";
+  else if (strcmp(topic, MQTT_TOPIC_CONTROL_SPARE1) == 0) output_name = "spare1";
+  else if (strcmp(topic, MQTT_TOPIC_CONTROL_SPARE2) == 0) output_name = "spare2";
 
-  if (strcmp(topic, MQTT_TOPIC_CONTROL_AERATOR) == 0) {
+  if (output_name != nullptr) {
+    bool requested_state = false;
+    if (!parse_boolean_message(message, requested_state)) {
+      return;
+    }
     copy_text(current_mode, sizeof(current_mode), "MANUAL");
-    handle_output_command("aerator", message == "ON");
-    publish_output_state();
-    return;
-  }
-
-  if (strcmp(topic, MQTT_TOPIC_CONTROL_CIRCULATION) == 0) {
-    copy_text(current_mode, sizeof(current_mode), "MANUAL");
-    handle_output_command("circulation", message == "ON");
-    publish_output_state();
-    return;
-  }
-
-  if (strcmp(topic, MQTT_TOPIC_CONTROL_FEEDER) == 0) {
-    copy_text(current_mode, sizeof(current_mode), "MANUAL");
-    handle_output_command("feeder", message == "ON");
+    handle_output_command(output_name, requested_state);
     publish_output_state();
     return;
   }
@@ -396,7 +407,8 @@ void mqtt_callback(char* topic, byte* payload, unsigned int length) {
   }
 
   if (strcmp(topic, MQTT_TOPIC_CONTROL_OPERATION_PROFILE) == 0) {
-    bool any_output_active = outputs.pump || outputs.aerator || outputs.circulation || outputs.feeder;
+    bool any_output_active = outputs.pump || outputs.aerator || outputs.circulation || outputs.feeder ||
+                             outputs.valve || outputs.light || outputs.spare1 || outputs.spare2;
     ProfileEligibilityInputs inputs = {
         conditions.required_sensors_valid,
         conditions.sensor_fault_active,
@@ -467,9 +479,37 @@ void read_sensors() {
     sensors.light = 0;
   }
 
-  sensors.ph = (analogRead(PH_PIN) / 4095.0f) * 14.0f;
+  const float ph_voltage = analog_converter_available
+      ? analogConverter.computeVolts(analogConverter.readADC_SingleEnded(PH_ADC_CHANNEL))
+      : 0.0f;
+  const float do_voltage = analog_converter_available
+      ? analogConverter.computeVolts(analogConverter.readADC_SingleEnded(DO_ADC_CHANNEL))
+      : 0.0f;
+  const bool ph_calibrated =
+      fabsf(PH_CALIBRATION_VOLTAGE_2 - PH_CALIBRATION_VOLTAGE_1) > 0.001f &&
+      fabsf(PH_CALIBRATION_VALUE_2 - PH_CALIBRATION_VALUE_1) > 0.001f &&
+      PH_CALIBRATION_VALUE_1 > 0.0f && PH_CALIBRATION_VALUE_1 <= 14.0f &&
+      PH_CALIBRATION_VALUE_2 > 0.0f && PH_CALIBRATION_VALUE_2 <= 14.0f;
+  const bool do_calibrated =
+      fabsf(DO_CALIBRATION_VOLTAGE_100 - DO_CALIBRATION_VOLTAGE_0) > 0.001f &&
+      fabsf(DO_CALIBRATION_VALUE_100 - DO_CALIBRATION_VALUE_0) > 0.001f &&
+      DO_CALIBRATION_VALUE_0 >= 0.0f && DO_CALIBRATION_VALUE_0 <= 20.0f &&
+      DO_CALIBRATION_VALUE_100 > 0.0f && DO_CALIBRATION_VALUE_100 <= 20.0f;
+  sensors.ph = analog_converter_available && ph_calibrated &&
+                       ph_voltage >= 0.0f && ph_voltage <= ANALOG_SENSOR_MAX_VOLTAGE
+      ? PH_CALIBRATION_VALUE_1 +
+            (ph_voltage - PH_CALIBRATION_VOLTAGE_1) *
+                (PH_CALIBRATION_VALUE_2 - PH_CALIBRATION_VALUE_1) /
+                (PH_CALIBRATION_VOLTAGE_2 - PH_CALIBRATION_VOLTAGE_1)
+      : 0.0f;
   sensors.turbidity = analogRead(TURBIDITY_PIN);
-  sensors.do_value = (analogRead(DO_PIN) / 4095.0f) * 20.0f;
+  sensors.do_value = analog_converter_available && do_calibrated &&
+                             do_voltage >= 0.0f && do_voltage <= ANALOG_SENSOR_MAX_VOLTAGE
+      ? DO_CALIBRATION_VALUE_0 +
+            (do_voltage - DO_CALIBRATION_VOLTAGE_0) *
+                (DO_CALIBRATION_VALUE_100 - DO_CALIBRATION_VALUE_0) /
+                (DO_CALIBRATION_VOLTAGE_100 - DO_CALIBRATION_VOLTAGE_0)
+      : 0.0f;
   sensors.co2 = (analogRead(CO2_PIN) / 4095.0f) * 10.0f;
   sensors.last_read = millis();
 
@@ -502,8 +542,8 @@ void evaluate_conditions() {
   const SpeciesRule* rule = getSpeciesRule(current_species);
 
   conditions.water_temp_valid = sensors.water_temp > 0.0f && sensors.water_temp <= 60.0f;
-  conditions.ph_valid = sensors.ph > 0.0f && sensors.ph <= 14.0f;
-  conditions.do_valid = sensors.do_value > 0.0f && sensors.do_value <= 20.0f;
+  conditions.ph_valid = analog_converter_available && sensors.ph > 0.0f && sensors.ph <= 14.0f;
+  conditions.do_valid = analog_converter_available && sensors.do_value > 0.0f && sensors.do_value <= 20.0f;
   conditions.turbidity_valid = sensors.turbidity >= 0.0f && sensors.turbidity <= 4095.0f;
   conditions.required_sensors_valid = conditions.water_temp_valid && conditions.ph_valid && conditions.do_valid && conditions.turbidity_valid;
   conditions.sensor_fault_active = !conditions.required_sensors_valid;
@@ -534,7 +574,8 @@ void evaluate_conditions() {
 }
 
 void update_operation_profile_state(bool force_publish) {
-  bool any_output_active = outputs.pump || outputs.aerator || outputs.circulation || outputs.feeder;
+  bool any_output_active = outputs.pump || outputs.aerator || outputs.circulation || outputs.feeder ||
+                           outputs.valve || outputs.light || outputs.spare1 || outputs.spare2;
   external_outputs_locked = strcmp(current_mode, "SAFE") == 0 || (any_output_active && requested_profile != actual_profile);
   ProfileEligibilityInputs inputs = {
       conditions.required_sensors_valid,
@@ -681,18 +722,41 @@ void apply_species_rules() {
 }
 
 void set_output(const char* name, bool state) {
+  uint8_t relay_index = NUM_RELAYS;
   if (strcmp(name, "pump") == 0) {
+    relay_index = PUMP_RELAY;
     outputs.pump = state;
-    digitalWrite(PUMP_PIN, state ? HIGH : LOW);
   } else if (strcmp(name, "aerator") == 0) {
+    relay_index = AERATOR_RELAY;
     outputs.aerator = state;
-    digitalWrite(AERATOR_PIN, state ? HIGH : LOW);
   } else if (strcmp(name, "circulation") == 0) {
+    relay_index = CIRCULATION_RELAY;
     outputs.circulation = state;
-    digitalWrite(CIRCULATION_PIN, state ? HIGH : LOW);
   } else if (strcmp(name, "feeder") == 0) {
+    relay_index = FEEDER_RELAY;
     outputs.feeder = state;
-    digitalWrite(FEEDER_PIN, state ? HIGH : LOW);
+  } else if (strcmp(name, "valve") == 0) {
+    relay_index = VALVE_RELAY;
+    outputs.valve = state;
+  } else if (strcmp(name, "light") == 0) {
+    relay_index = LIGHT_RELAY;
+    outputs.light = state;
+  } else if (strcmp(name, "spare1") == 0) {
+    relay_index = SPARE1_RELAY;
+    outputs.spare1 = state;
+  } else if (strcmp(name, "spare2") == 0) {
+    relay_index = SPARE2_RELAY;
+    outputs.spare2 = state;
+  } else {
+    Serial.print("[ERROR] Unknown output: ");
+    Serial.println(name);
+    return;
+  }
+
+  if (!relay_manager.setRelay(relay_index, state)) {
+    Serial.print("[ERROR] Failed to update output: ");
+    Serial.println(name);
+    return;
   }
 
   Serial.print("[OUTPUT] ");
@@ -725,6 +789,18 @@ void force_outputs_off() {
   if (outputs.feeder) {
     set_output("feeder", false);
   }
+  if (outputs.valve) {
+    set_output("valve", false);
+  }
+  if (outputs.light) {
+    set_output("light", false);
+  }
+  if (outputs.spare1) {
+    set_output("spare1", false);
+  }
+  if (outputs.spare2) {
+    set_output("spare2", false);
+  }
 }
 
 void publish_sensor_data() {
@@ -751,6 +827,10 @@ void publish_output_state() {
   mqtt_client.publish(MQTT_TOPIC_AERATOR, outputs.aerator ? "ON" : "OFF", true);
   mqtt_client.publish(MQTT_TOPIC_CIRCULATION, outputs.circulation ? "ON" : "OFF", true);
   mqtt_client.publish(MQTT_TOPIC_FEEDER, outputs.feeder ? "ON" : "OFF", true);
+  mqtt_client.publish(MQTT_TOPIC_VALVE, outputs.valve ? "ON" : "OFF", true);
+  mqtt_client.publish(MQTT_TOPIC_OUTPUT_LIGHT, outputs.light ? "ON" : "OFF", true);
+  mqtt_client.publish(MQTT_TOPIC_SPARE1, outputs.spare1 ? "ON" : "OFF", true);
+  mqtt_client.publish(MQTT_TOPIC_SPARE2, outputs.spare2 ? "ON" : "OFF", true);
   mqtt_client.publish(MQTT_TOPIC_MODE_STATE, current_mode, true);
   mqtt_client.publish(MQTT_TOPIC_SPECIES_STATE, current_species, true);
 }

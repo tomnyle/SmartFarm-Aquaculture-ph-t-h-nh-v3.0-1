@@ -43,12 +43,20 @@
 #define MQTT_TOPIC_AERATOR "smartfarm/aquaculture/output/aerator"
 #define MQTT_TOPIC_CIRCULATION "smartfarm/aquaculture/output/circulation"
 #define MQTT_TOPIC_FEEDER "smartfarm/aquaculture/output/feeder"
+#define MQTT_TOPIC_VALVE "smartfarm/aquaculture/output/valve"
+#define MQTT_TOPIC_OUTPUT_LIGHT "smartfarm/aquaculture/output/light"
+#define MQTT_TOPIC_SPARE1 "smartfarm/aquaculture/output/spare1"
+#define MQTT_TOPIC_SPARE2 "smartfarm/aquaculture/output/spare2"
 
 // Control Topics - Command
 #define MQTT_TOPIC_CONTROL_PUMP "smartfarm/aquaculture/control/pump/set"
 #define MQTT_TOPIC_CONTROL_AERATOR "smartfarm/aquaculture/control/aerator/set"
 #define MQTT_TOPIC_CONTROL_CIRCULATION "smartfarm/aquaculture/control/circulation/set"
 #define MQTT_TOPIC_CONTROL_FEEDER "smartfarm/aquaculture/control/feeder/set"
+#define MQTT_TOPIC_CONTROL_VALVE "smartfarm/aquaculture/control/valve/set"
+#define MQTT_TOPIC_CONTROL_LIGHT "smartfarm/aquaculture/control/light/set"
+#define MQTT_TOPIC_CONTROL_SPARE1 "smartfarm/aquaculture/control/spare1/set"
+#define MQTT_TOPIC_CONTROL_SPARE2 "smartfarm/aquaculture/control/spare2/set"
 #define MQTT_TOPIC_CONTROL_MODE "smartfarm/aquaculture/config/mode/set"
 #define MQTT_TOPIC_CONFIG_SPECIES "smartfarm/aquaculture/config/species/set"
 #define MQTT_TOPIC_CONTROL_OPERATION_PROFILE "smartfarm/aquaculture/config/operation_profile/set"
@@ -96,6 +104,18 @@
 #define MQTT_PUBLISH_INTERVAL 10000    // 10 seconds
 #define RULE_ENGINE_INTERVAL 5000      // 5 seconds
 
+// Set these voltage/value pairs from two-point sensor calibration.
+// Equal default voltages deliberately keep pH and DO invalid until calibrated.
+#define PH_CALIBRATION_VOLTAGE_1 0.0f
+#define PH_CALIBRATION_VALUE_1 7.0f
+#define PH_CALIBRATION_VOLTAGE_2 0.0f
+#define PH_CALIBRATION_VALUE_2 4.0f
+#define DO_CALIBRATION_VOLTAGE_0 0.0f
+#define DO_CALIBRATION_VALUE_0 0.0f
+#define DO_CALIBRATION_VOLTAGE_100 0.0f
+#define DO_CALIBRATION_VALUE_100 8.6f
+#define ANALOG_SENSOR_MAX_VOLTAGE 3.3f
+
 // ==================== OTA UPDATE ====================
 #define OTA_ENABLED false
 #define OTA_PORT 3232
@@ -112,9 +132,9 @@
 #define DEFAULT_MODE "AUTO"  // AUTO, MANUAL, SCHEDULE, SAFE
 
 // ==================== SAFETY PROFILE LOCKS ====================
-// Keep true during sensor-only checkout; ON commands are suppressed,
-// outputs remain locked OFF, and AUTO rules are skipped.
-#define SENSOR_TEST_MODE true
+// Set true for sensor-only checkout. False permits profile eligibility checks;
+// PRODUCTION still requires valid sensors, relay-test status, and confirmation.
+#define SENSOR_TEST_MODE false
 
 // ==================== CONTROL THRESHOLDS ====================
 // Temperature (°C)

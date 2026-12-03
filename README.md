@@ -26,13 +26,15 @@ ESP32-based aquaculture controller for family pond management with MQTT & Home A
 
 ## Hardware Requirements
 
-- ESP32 DevKitC V4 / ESP-WROOM-32
+- DC812 / ESP32 Relay X8 board matching the shift-register wiring in `docs/wiring.md`
 - DS18B20 Temperature Sensor
 - pH Electrode + ADS1115 ADC Module
 - Dissolved Oxygen Probe + ADS1115
 - Water Level Sensor
-- 8-Channel Relay Module
-- 5V Power Supply
+- Sensor power supply rated for the connected modules
+- DC supply rated for the board revision (the X8 reference board uses 9-24V DC)
+
+The X8 board drives its eight relays through shift registers, not individual ESP32 GPIO pins. Firmware relay numbering and sensor wiring are documented in [`docs/wiring.md`](docs/wiring.md). Verify the board revision and sensor signal voltages before connecting equipment.
 
 ## Getting Started
 
@@ -47,7 +49,8 @@ Edit `include/app_config.h`:
 - WiFi SSID & Password
 - MQTT Broker Address
 - Device Name & Location
-- `SENSOR_TEST_MODE` (keep `true` until commissioning is complete)
+- pH and dissolved-oxygen calibration voltage points
+- `SENSOR_TEST_MODE` (`false` permits profile eligibility checks; leave `true` during sensor-only checkout)
 
 ### 3. Build & Upload
 ```bash
@@ -161,6 +164,7 @@ Core retained topics:
 
 - `smartfarm/aquaculture/sensor/*` - Sensor readings
 - `smartfarm/aquaculture/output/*` - Output states
+- `smartfarm/aquaculture/control/*/set` - Output commands
 - `smartfarm/aquaculture/config/mode/set|state`
 - `smartfarm/aquaculture/config/species/set|state`
 - `smartfarm/aquaculture/config/operation_profile/set|selected|actual`

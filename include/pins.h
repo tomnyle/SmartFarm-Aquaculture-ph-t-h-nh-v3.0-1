@@ -1,37 +1,40 @@
 #ifndef PINS_H
 #define PINS_H
 
-// ==================== SENSOR PINS ====================
-// Analog Input Pins
-#define PH_PIN 34           // ADC1_CH6 - pH sensor
-#define TURBIDITY_PIN 35    // ADC1_CH7 - Turbidity sensor
-#define DO_PIN 36           // ADC1_CH0 - Dissolved Oxygen sensor
-#define CO2_PIN 39          // ADC1_CH3 - CO2 sensor
+#include <stdint.h>
 
-// 1-Wire Bus
-#define ONE_WIRE_BUS 4      // DS18B20 temperature sensor
+// ESP32 Relay X8 uses a shared 74HC595/74HC165 bus for relays and inputs.
+constexpr uint8_t NUM_RELAYS = 8;
+constexpr uint8_t NUM_INPUTS = 8;
 
-// DHT Sensor
-#define DHTPIN 15           // DHT22 data pin
-#define DHTTYPE DHT22       // DHT22 sensor type
+constexpr uint8_t SHIFT_REGISTER_OE_PIN = 13;     // Active low
+constexpr uint8_t SHIFT_REGISTER_LATCH_PIN = 25;
+constexpr uint8_t SHIFT_REGISTER_CLOCK_PIN = 26;
+constexpr uint8_t RELAY_SHIFT_DATA_PIN = 33;
+constexpr uint8_t INPUT_SHIFT_DATA_PIN = 27;
 
-// I2C Pins (BH1750 Light Sensor)
-#define I2C_SDA 21          // I2C Data
-#define I2C_SCL 22          // I2C Clock
+static const uint8_t INPUT_BIT_MAP[NUM_INPUTS] = {4, 3, 5, 2, 6, 1, 7, 0};
 
-// ==================== OUTPUT PINS ====================
-// Relay Pins
-#define PUMP_PIN 13         // Main pump relay
-#define AERATOR_PIN 12      // Aerator relay
-#define CIRCULATION_PIN 14  // Circulation pump relay
-#define FEEDER_PIN 27       // Automatic feeder relay
+// Sensor pins follow the existing Aquaculture wiring.
+#define TURBIDITY_PIN 35
+#define CO2_PIN 39
+#define PH_ADC_CHANNEL 0
+#define DO_ADC_CHANNEL 1
+#define ADS1115_I2C_ADDRESS 0x48
+#define ONE_WIRE_BUS 4
+#define DHTPIN 5
+#define DHTTYPE DHT22
+#define I2C_SDA 21
+#define I2C_SCL 22
 
-// Status LED (Optional)
-#define LED_PIN 2           // Built-in LED for status
-
-// ==================== SPI PINS (Optional - Reserved) ====================
-// #define SPI_MOSI 23
-// #define SPI_MISO 19
-// #define SPI_CLK 18
+// RelayManager indexes are zero-based; these match the PCB relay labels 1-8.
+constexpr uint8_t PUMP_RELAY = 0;
+constexpr uint8_t AERATOR_RELAY = 1;
+constexpr uint8_t CIRCULATION_RELAY = 2;
+constexpr uint8_t FEEDER_RELAY = 3;
+constexpr uint8_t VALVE_RELAY = 4;
+constexpr uint8_t LIGHT_RELAY = 5;
+constexpr uint8_t SPARE1_RELAY = 6;
+constexpr uint8_t SPARE2_RELAY = 7;
 
 #endif // PINS_H
