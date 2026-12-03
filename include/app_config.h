@@ -132,9 +132,9 @@
 #define DEFAULT_MODE "AUTO"  // AUTO, MANUAL, SCHEDULE, SAFE
 
 // ==================== SAFETY PROFILE LOCKS ====================
-// Keep true during sensor-only checkout; ON commands are suppressed,
-// outputs remain locked OFF, and AUTO rules are skipped.
-#define SENSOR_TEST_MODE true
+// Set true for sensor-only checkout. False permits profile eligibility checks;
+// PRODUCTION still requires valid sensors, relay-test status, and confirmation.
+#define SENSOR_TEST_MODE false
 
 // ==================== CONTROL THRESHOLDS ====================
 // Temperature (°C)

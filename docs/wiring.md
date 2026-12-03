@@ -45,8 +45,10 @@ Relay numbers correspond to the numbers printed on the board:
 The firmware commands all relays OFF during startup. Relay states published to
 MQTT are commanded states; the board does not provide contact feedback. Test
 each relay with a low-voltage load before attaching pumps, heaters or mains
-equipment. Keep `SENSOR_TEST_MODE` enabled until commissioning and interlocks
-have been checked.
+equipment. Keep `SENSOR_TEST_MODE` enabled during sensor-only checkout. Setting
+it to `false` only permits profile eligibility checks; it does not validate the
+hardware or replace commissioning. Do not select `PRODUCTION` until the sensors,
+calibration, relay wiring, and safeguards have been verified on the actual board.
 
 ## Sensors
 

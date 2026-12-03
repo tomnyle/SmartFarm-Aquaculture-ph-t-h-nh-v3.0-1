@@ -50,7 +50,7 @@ Edit `include/app_config.h`:
 - MQTT Broker Address
 - Device Name & Location
 - pH and dissolved-oxygen calibration voltage points
-- `SENSOR_TEST_MODE` (keep `true` until commissioning is complete)
+- `SENSOR_TEST_MODE` (`false` permits profile eligibility checks; leave `true` during sensor-only checkout)
 
 ### 3. Build & Upload
 ```bash
