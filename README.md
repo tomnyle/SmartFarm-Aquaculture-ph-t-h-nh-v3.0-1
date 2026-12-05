@@ -75,11 +75,16 @@ The sensor wiring used by this firmware is:
 - Power the ADS1115 from 3.3V and keep each analog input within 0–3.3V.
 
 The board's IN1–IN8 terminals are opto-isolated 5–24V digital inputs; they are
-not analog sensor inputs. Sensor calibration is disabled by default in
-`include/app_config.h`, so the firmware reports raw voltages but will not
-permit no-load or production operation until pH, DO, and turbidity have been
-calibrated and their enable flags are set. Keep `SENSOR_TEST_MODE` enabled
-while commissioning and test relays without connected loads first.
+not analog sensor inputs. Home Assistant receives live readings in every mode.
+When pH, DO, or turbidity calibration is disabled, the calibrated value is
+reported as unavailable and the raw ADS1115 probe voltage is published as a
+separate sensor for commissioning. No-load or production operation remains
+blocked until the required sensors are calibrated.
+
+In `MANUAL`, the four mapped relay switches can be controlled while
+`SENSOR_TEST_MODE` is enabled. `SAFE` always forces outputs OFF. Relay state
+topics report the commanded state; the board does not provide relay-contact
+feedback through its input terminals.
 
 ## System Architecture
 

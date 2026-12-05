@@ -366,6 +366,9 @@ void publish_mqtt_discovery() {
   publish_discovery_sensor("aquaculture_water_temp", "Aquaculture Water Temperature", MQTT_TOPIC_WATER_TEMP, "mdi:thermometer", "°C", "temperature");
   publish_discovery_sensor("aquaculture_ph", "Aquaculture pH", MQTT_TOPIC_PH, "mdi:test-tube", "pH");
   publish_discovery_sensor("aquaculture_do", "Aquaculture Dissolved Oxygen", MQTT_TOPIC_DO, "mdi:water", "mg/L");
+  publish_discovery_sensor("aquaculture_ph_voltage", "Aquaculture pH Probe Voltage", MQTT_TOPIC_PH_VOLTAGE, "mdi:flash", "V", "voltage");
+  publish_discovery_sensor("aquaculture_do_voltage", "Aquaculture DO Probe Voltage", MQTT_TOPIC_DO_VOLTAGE, "mdi:flash", "V", "voltage");
+  publish_discovery_sensor("aquaculture_turbidity_voltage", "Aquaculture Turbidity Probe Voltage", MQTT_TOPIC_TURBIDITY_VOLTAGE, "mdi:flash", "V", "voltage");
   publish_discovery_sensor("aquaculture_co2", "Aquaculture CO2", MQTT_TOPIC_CO2, "mdi:molecule-co2", "ppm");
   publish_discovery_sensor("aquaculture_turbidity", "Aquaculture Turbidity", MQTT_TOPIC_TURBIDITY, "mdi:water-opacity", "NTU");
   publish_discovery_sensor("aquaculture_air_temp", "Aquaculture Air Temperature", MQTT_TOPIC_AIR_TEMP, "mdi:thermometer", "°C", "temperature");
@@ -422,38 +425,58 @@ void mqtt_callback(char* topic, byte* payload, unsigned int length) {
   Serial.println(message);
 
   if (strcmp(topic, MQTT_TOPIC_CONTROL_PUMP) == 0) {
-    copy_text(current_mode, sizeof(current_mode), "MANUAL");
+    if (strcmp(current_mode, "SAFE") != 0 && strcmp(current_mode, "MANUAL") != 0) {
+      copy_text(current_mode, sizeof(current_mode), "MANUAL");
+      update_operation_profile_state(true);
+    }
     handle_output_command("pump", message == "ON");
     publish_output_state();
     return;
   }
 
   if (strcmp(topic, MQTT_TOPIC_CONTROL_AERATOR) == 0) {
-    copy_text(current_mode, sizeof(current_mode), "MANUAL");
+    if (strcmp(current_mode, "SAFE") != 0 && strcmp(current_mode, "MANUAL") != 0) {
+      copy_text(current_mode, sizeof(current_mode), "MANUAL");
+      update_operation_profile_state(true);
+    }
     handle_output_command("aerator", message == "ON");
     publish_output_state();
     return;
   }
 
   if (strcmp(topic, MQTT_TOPIC_CONTROL_CIRCULATION) == 0) {
-    copy_text(current_mode, sizeof(current_mode), "MANUAL");
+    if (strcmp(current_mode, "SAFE") != 0 && strcmp(current_mode, "MANUAL") != 0) {
+      copy_text(current_mode, sizeof(current_mode), "MANUAL");
+      update_operation_profile_state(true);
+    }
     handle_output_command("circulation", message == "ON");
     publish_output_state();
     return;
   }
 
   if (strcmp(topic, MQTT_TOPIC_CONTROL_FEEDER) == 0) {
-    copy_text(current_mode, sizeof(current_mode), "MANUAL");
+    if (strcmp(current_mode, "SAFE") != 0 && strcmp(current_mode, "MANUAL") != 0) {
+      copy_text(current_mode, sizeof(current_mode), "MANUAL");
+      update_operation_profile_state(true);
+    }
     handle_output_command("feeder", message == "ON");
     publish_output_state();
     return;
   }
 
   if (strcmp(topic, MQTT_TOPIC_CONTROL_MODE) == 0) {
+    if (message != "AUTO" && message != "MANUAL" &&
+        message != "SCHEDULE" && message != "SAFE") {
+      Serial.print("[WARN] Unsupported mode payload: ");
+      Serial.println(message);
+      return;
+    }
     copy_text(current_mode, sizeof(current_mode), message.c_str());
     Serial.print("[CONFIG] Mode changed to: ");
     Serial.println(current_mode);
     mqtt_client.publish(MQTT_TOPIC_MODE_STATE, current_mode, true);
+    update_operation_profile_state(true);
+    publish_output_state();
     return;
   }
 
@@ -556,23 +579,29 @@ void read_sensors() {
   if (read_adc_voltage(PH_ADC_CHANNEL, voltage)) {
     sensors.ph_voltage = voltage;
 #if PH_CALIBRATION_ENABLED
-    calculatePHFromVoltage(voltage,
-                           PH_CAL_POINT1_VOLTAGE,
-                           PH_CAL_POINT1_VALUE,
-                           PH_CAL_POINT2_VOLTAGE,
-                           PH_CAL_POINT2_VALUE,
-                           sensors.ph);
+    float ph = 0.0f;
+    if (calculatePHFromVoltage(voltage,
+                               PH_CAL_POINT1_VOLTAGE,
+                               PH_CAL_POINT1_VALUE,
+                               PH_CAL_POINT2_VOLTAGE,
+                               PH_CAL_POINT2_VALUE,
+                               ph)) {
+      sensors.ph = ph;
+    }
 #endif
   }
 
   if (read_adc_voltage(DO_ADC_CHANNEL, voltage)) {
     sensors.do_voltage = voltage;
 #if DO_CALIBRATION_ENABLED
-    calculateDissolvedOxygen(voltage,
-                             DO_ZERO_VOLTAGE,
-                             DO_SATURATION_VOLTAGE,
-                             sensors.water_temp,
-                             sensors.do_value);
+    float dissolved_oxygen = 0.0f;
+    if (calculateDissolvedOxygen(voltage,
+                                 DO_ZERO_VOLTAGE,
+                                 DO_SATURATION_VOLTAGE,
+                                 sensors.water_temp,
+                                 dissolved_oxygen)) {
+      sensors.do_value = dissolved_oxygen;
+    }
 #endif
   }
   sensors.last_read = millis();
@@ -647,8 +676,10 @@ void evaluate_conditions() {
 }
 
 void update_operation_profile_state(bool force_publish) {
+  const bool manual_mode = strcmp(current_mode, "MANUAL") == 0;
   bool any_output_active = outputs.pump || outputs.aerator || outputs.circulation || outputs.feeder;
-  external_outputs_locked = strcmp(current_mode, "SAFE") == 0 || (any_output_active && requested_profile != actual_profile);
+  external_outputs_locked = strcmp(current_mode, "SAFE") == 0 ||
+      (!manual_mode && any_output_active && requested_profile != actual_profile);
   ProfileEligibilityInputs inputs = {
       conditions.required_sensors_valid,
       conditions.sensor_fault_active,
@@ -666,7 +697,10 @@ void update_operation_profile_state(bool force_publish) {
   requested_blockers = evaluation.requested_blockers;
   production_blockers = evaluation.production_blockers;
   display_blockers = requested_profile == PROFILE_SENSOR_TEST ? production_blockers : requested_blockers;
-  outputs_locked = external_outputs_locked || SENSOR_TEST_MODE || actual_profile == PROFILE_SENSOR_TEST;
+  outputs_locked = areOutputsLocked(manual_mode,
+                                    external_outputs_locked,
+                                    SENSOR_TEST_MODE,
+                                    actual_profile);
 
   buildReasonList(display_blockers, false, block_codes, sizeof(block_codes));
   buildReasonList(display_blockers, true, block_summary, sizeof(block_summary));
@@ -842,11 +876,28 @@ void publish_sensor_data() {
     return;
   }
 
-  mqtt_client.publish(MQTT_TOPIC_WATER_TEMP, String(sensors.water_temp, 2).c_str(), true);
-  mqtt_client.publish(MQTT_TOPIC_PH, String(sensors.ph, 2).c_str(), true);
-  mqtt_client.publish(MQTT_TOPIC_DO, String(sensors.do_value, 2).c_str(), true);
+  mqtt_client.publish(MQTT_TOPIC_WATER_TEMP,
+                      conditions.water_temp_valid ? String(sensors.water_temp, 2).c_str() : "unavailable",
+                      true);
+  mqtt_client.publish(MQTT_TOPIC_PH,
+                      conditions.ph_valid ? String(sensors.ph, 2).c_str() : "unavailable",
+                      true);
+  mqtt_client.publish(MQTT_TOPIC_DO,
+                      conditions.do_valid ? String(sensors.do_value, 2).c_str() : "unavailable",
+                      true);
   mqtt_client.publish(MQTT_TOPIC_CO2, String(sensors.co2, 2).c_str(), true);
-  mqtt_client.publish(MQTT_TOPIC_TURBIDITY, String(sensors.turbidity, 0).c_str(), true);
+  mqtt_client.publish(MQTT_TOPIC_TURBIDITY,
+                      conditions.turbidity_valid ? String(sensors.turbidity, 0).c_str() : "unavailable",
+                      true);
+  mqtt_client.publish(MQTT_TOPIC_PH_VOLTAGE,
+                      sensors.ph_voltage >= 0.0f ? String(sensors.ph_voltage, 3).c_str() : "unavailable",
+                      true);
+  mqtt_client.publish(MQTT_TOPIC_DO_VOLTAGE,
+                      sensors.do_voltage >= 0.0f ? String(sensors.do_voltage, 3).c_str() : "unavailable",
+                      true);
+  mqtt_client.publish(MQTT_TOPIC_TURBIDITY_VOLTAGE,
+                      sensors.turbidity_voltage >= 0.0f ? String(sensors.turbidity_voltage, 3).c_str() : "unavailable",
+                      true);
   mqtt_client.publish(MQTT_TOPIC_AIR_TEMP, String(sensors.air_temp, 2).c_str(), true);
   mqtt_client.publish(MQTT_TOPIC_HUMIDITY, String(sensors.air_humidity, 2).c_str(), true);
   mqtt_client.publish(MQTT_TOPIC_LIGHT, String(sensors.light, 0).c_str(), true);

@@ -17,6 +17,12 @@ static ProfileEligibilityInputs baseInputs() {
 
 int main() {
   {
+    assert(!areOutputsLocked(true, false, true, PROFILE_SENSOR_TEST));
+    assert(areOutputsLocked(false, false, true, PROFILE_SENSOR_TEST));
+    assert(areOutputsLocked(true, true, false, PROFILE_PRODUCTION));
+  }
+
+  {
     ProfileEligibilityInputs inputs = baseInputs();
     inputs.required_sensors_valid = false;
     inputs.sensor_fault_active = true;
