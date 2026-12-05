@@ -65,6 +65,14 @@ struct RelayTestCommandUpdate {
   RelayTestStatusId requested_status;
 };
 
+inline bool areOutputsLocked(bool manual_mode,
+                             bool external_outputs_locked,
+                             bool sensor_test_mode_enabled,
+                             OperationProfileId actual_profile) {
+  return external_outputs_locked ||
+         (!manual_mode && (sensor_test_mode_enabled || actual_profile == PROFILE_SENSOR_TEST));
+}
+
 inline const char* operationProfileToString(OperationProfileId profile) {
   switch (profile) {
     case PROFILE_NO_LIVESTOCK_TEST:

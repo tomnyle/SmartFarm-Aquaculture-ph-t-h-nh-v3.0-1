@@ -82,7 +82,9 @@ Sensors  Rule Engine  Outputs
 ESP32 automatically controls relays based on sensor readings and active profile thresholds.
 
 ### MANUAL Mode
-Control relays directly from Home Assistant.
+Control relays directly from Home Assistant. Manual control remains available when
+`SENSOR_TEST_MODE=true` or the active profile is `SENSOR_TEST`; selecting `SAFE`
+still locks all outputs OFF.
 
 ### SCHEDULE Mode
 Execute predefined schedules (e.g., feeding times).
@@ -100,8 +102,8 @@ The firmware now keeps a second safety layer for commissioning and production se
 
 - `SENSOR_TEST`
   - Sensor-only validation.
-  - Outputs stay locked OFF.
-  - ON commands are suppressed.
+  - Outputs stay locked OFF outside `MANUAL`.
+  - ON commands are suppressed outside `MANUAL`.
   - AUTO rules are skipped.
 - `NO_LIVESTOCK_TEST`
   - Wet / no-load test with no animals.
@@ -121,7 +123,8 @@ The firmware now keeps a second safety layer for commissioning and production se
 Runtime note:
 
 - `SENSOR_TEST_MODE` is its own blocker and always forces the active profile back to `SENSOR_TEST`.
-- The active `SENSOR_TEST` profile still locks outputs at runtime, but that profile lock is not reused as an eligibility blocker when evaluating whether the next requested profile can be accepted.
+- `SENSOR_TEST_MODE` and the active `SENSOR_TEST` profile lock outputs outside `MANUAL`; manual control is an explicit operator override. `SAFE` always keeps outputs locked.
+- The profile lock is not reused as an eligibility blocker when evaluating whether the next requested profile can be accepted.
 
 Requested profile changes from Home Assistant are never trusted blindly:
 
