@@ -16,8 +16,9 @@ constexpr uint8_t INPUT_SHIFT_DATA_PIN = 27;
 static const uint8_t INPUT_BIT_MAP[NUM_INPUTS] = {4, 3, 5, 2, 6, 1, 7, 0};
 
 // Sensor pins follow the existing Aquaculture wiring.
-#define TURBIDITY_PIN 35
-#define CO2_PIN 39
+#define RS485_RX_PIN 18
+#define RS485_TX_PIN 19
+#define RS485_DE_PIN 32
 #define PH_ADC_CHANNEL 0
 #define DO_ADC_CHANNEL 1
 #define ADS1115_I2C_ADDRESS 0x48

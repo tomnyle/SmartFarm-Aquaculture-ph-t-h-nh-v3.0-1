@@ -13,7 +13,8 @@ ESP32-based aquaculture controller for family pond management with MQTT & Home A
   - Water Temperature (DS18B20)
   - pH Level (via ADS1115)
   - Dissolved Oxygen (via ADS1115)
-  - Turbidity
+  - Turbidity (AGRINOVO TUR-100, RS485)
+  - CO2 (AGRINOVO CO2-100, RS485, reference only)
 
 - **Relay Control** (8-channel):
   - Aerator (Máy sục khí)
@@ -30,6 +31,7 @@ ESP32-based aquaculture controller for family pond management with MQTT & Home A
 - DS18B20 Temperature Sensor
 - pH Electrode + ADS1115 ADC Module
 - Dissolved Oxygen Probe + ADS1115
+- AGRINOVO TUR-100 and CO2-100 RS485 probes, with distinct Modbus addresses
 - Water Level Sensor
 - Sensor power supply rated for the connected modules
 - DC supply rated for the board revision (the X8 reference board uses 9-24V DC)
@@ -50,6 +52,7 @@ Edit `include/app_config.h`:
 - MQTT Broker Address
 - Device Name & Location
 - pH and dissolved-oxygen calibration voltage points
+- RS485 sensor addresses and the site-specific turbidity alarm limit
 - `SENSOR_TEST_MODE` (`false` permits profile eligibility checks; leave `true` during sensor-only checkout)
 
 ### 3. Build & Upload
@@ -109,7 +112,7 @@ The firmware now keeps a second safety layer for commissioning and production se
 - `NO_LIVESTOCK_TEST`
   - Wet / no-load test with no animals.
   - Allowed only when:
-    - required sensors are valid (`water_temp`, `pH`, `DO`, `turbidity`)
+    - required sensors are valid (`water_temp`, `pH`, `DO`, `turbidity`) and the turbidity alarm limit is configured
     - no required sensor fault is active
     - `SENSOR_TEST_MODE=false`
     - no critical condition is active

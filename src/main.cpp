@@ -7,12 +7,14 @@
 #include <Wire.h>
 #include <BH1750.h>
 #include <Adafruit_ADS1X15.h>
+#include <ModbusMaster.h>
 #include <math.h>
 #include "app_config.h"
 #include "pins.h"
 #include "relay_manager.h"
 #include "species_rules.h"
 #include "operation_profile.h"
+#include "sensors/agrinovo.h"
 
 WiFiClient espClient;
 PubSubClient mqtt_client(espClient);
@@ -24,6 +26,24 @@ DHT dht(DHTPIN, DHTTYPE);
 BH1750 lightMeter;
 Adafruit_ADS1115 analogConverter;
 bool analog_converter_available = false;
+ModbusMaster turbidityProbe;
+ModbusMaster co2Probe;
+bool turbidity_read_valid = false;
+bool co2_read_valid = false;
+
+static_assert(TURBIDITY_MODBUS_ADDRESS >= 1 && TURBIDITY_MODBUS_ADDRESS <= 247 &&
+              CO2_MODBUS_ADDRESS >= 1 && CO2_MODBUS_ADDRESS <= 247 &&
+              TURBIDITY_MODBUS_ADDRESS != CO2_MODBUS_ADDRESS,
+              "RS485 sensors require distinct Modbus addresses from 1 to 247");
+
+void rs485Transmit() {
+  digitalWrite(RS485_DE_PIN, HIGH);
+}
+
+void rs485Receive() {
+  Serial2.flush();
+  digitalWrite(RS485_DE_PIN, LOW);
+}
 
 struct SensorData {
   float water_temp;
@@ -53,6 +73,7 @@ struct ConditionState {
   bool ph_valid;
   bool do_valid;
   bool turbidity_valid;
+  bool co2_valid;
   bool required_sensors_valid;
   bool sensor_fault_active;
   bool temp_high;
@@ -62,7 +83,6 @@ struct ConditionState {
   bool ph_alarm;
   bool do_low;
   bool do_critical;
-  bool co2_high;
   bool turbidity_high;
   bool any_active_alarm;
   bool critical_condition_active;
@@ -158,6 +178,23 @@ void setup() {
   waterTemp.begin();
   dht.begin();
   Wire.begin(I2C_SDA, I2C_SCL);
+
+  pinMode(RS485_DE_PIN, OUTPUT);
+  digitalWrite(RS485_DE_PIN, LOW);
+  Serial2.begin(SENSOR_MODBUS_BAUD, SERIAL_8N1, RS485_RX_PIN, RS485_TX_PIN);
+  turbidityProbe.begin(TURBIDITY_MODBUS_ADDRESS, Serial2);
+  co2Probe.begin(CO2_MODBUS_ADDRESS, Serial2);
+  turbidityProbe.preTransmission(rs485Transmit);
+  turbidityProbe.postTransmission(rs485Receive);
+  co2Probe.preTransmission(rs485Transmit);
+  co2Probe.postTransmission(rs485Receive);
+  sensors.turbidity = NAN;
+  sensors.co2 = NAN;
+  if (TURBIDITY_RANGE_MAX_NTU <= 0.0f || TURBIDITY_ALARM_NTU <= 0.0f ||
+      TURBIDITY_ALARM_NTU > TURBIDITY_RANGE_MAX_NTU) {
+    Serial.println("[WARN] Set valid turbidity range and alarm limit; outputs remain locked");
+  }
+  Serial.println("[WARN] CO2-100 is for reference only; direct pond readings may be invalid");
 
   analog_converter_available = analogConverter.begin(ADS1115_I2C_ADDRESS, &Wire);
   if (analog_converter_available) {
@@ -308,7 +345,7 @@ void publish_mqtt_discovery() {
   publish_discovery_sensor("aquaculture_water_temp", "Aquaculture Water Temperature", MQTT_TOPIC_WATER_TEMP, "mdi:thermometer", "°C", "temperature");
   publish_discovery_sensor("aquaculture_ph", "Aquaculture pH", MQTT_TOPIC_PH, "mdi:test-tube", "pH");
   publish_discovery_sensor("aquaculture_do", "Aquaculture Dissolved Oxygen", MQTT_TOPIC_DO, "mdi:water", "mg/L");
-  publish_discovery_sensor("aquaculture_co2", "Aquaculture CO2", MQTT_TOPIC_CO2, "mdi:molecule-co2", "ppm");
+  publish_discovery_sensor("aquaculture_co2", "Aquaculture CO2 (reference only)", MQTT_TOPIC_CO2, "mdi:molecule-co2", "ppm");
   publish_discovery_sensor("aquaculture_turbidity", "Aquaculture Turbidity", MQTT_TOPIC_TURBIDITY, "mdi:water-opacity", "NTU");
   publish_discovery_sensor("aquaculture_air_temp", "Aquaculture Air Temperature", MQTT_TOPIC_AIR_TEMP, "mdi:thermometer", "°C", "temperature");
   publish_discovery_sensor("aquaculture_humidity", "Aquaculture Humidity", MQTT_TOPIC_HUMIDITY, "mdi:water-percent", "%", "humidity");
@@ -502,7 +539,15 @@ void read_sensors() {
                 (PH_CALIBRATION_VALUE_2 - PH_CALIBRATION_VALUE_1) /
                 (PH_CALIBRATION_VOLTAGE_2 - PH_CALIBRATION_VOLTAGE_1)
       : 0.0f;
-  sensors.turbidity = analogRead(TURBIDITY_PIN);
+  const uint8_t turbidity_status = turbidityProbe.readHoldingRegisters(0x0000, 1);
+  sensors.turbidity = turbidity_status == ModbusMaster::ku8MBSuccess
+      ? agrinovoTurbidity(turbidityProbe.getResponseBuffer(0)) : NAN;
+  turbidity_read_valid = turbidity_status == ModbusMaster::ku8MBSuccess &&
+                         sensors.turbidity <= TURBIDITY_RANGE_MAX_NTU;
+  if (!turbidity_read_valid) {
+    Serial.printf("[ERROR] TUR-100 read failed or out of range: Modbus status 0x%02X\n", turbidity_status);
+    sensors.turbidity = NAN;
+  }
   sensors.do_value = analog_converter_available && do_calibrated &&
                              do_voltage >= 0.0f && do_voltage <= ANALOG_SENSOR_MAX_VOLTAGE
       ? DO_CALIBRATION_VALUE_0 +
@@ -510,7 +555,15 @@ void read_sensors() {
                 (DO_CALIBRATION_VALUE_100 - DO_CALIBRATION_VALUE_0) /
                 (DO_CALIBRATION_VOLTAGE_100 - DO_CALIBRATION_VOLTAGE_0)
       : 0.0f;
-  sensors.co2 = (analogRead(CO2_PIN) / 4095.0f) * 10.0f;
+  const uint8_t co2_status = co2Probe.readHoldingRegisters(0x0000, 10);
+  sensors.co2 = co2_status == ModbusMaster::ku8MBSuccess
+      ? agrinovoCo2(co2Probe.getResponseBuffer(0), co2Probe.getResponseBuffer(1))
+      : NAN;
+  co2_read_valid = co2_status == ModbusMaster::ku8MBSuccess && agrinovoCo2Valid(sensors.co2);
+  if (!co2_read_valid) {
+    Serial.printf("[ERROR] CO2-100 read failed or out of range: Modbus status 0x%02X\n", co2_status);
+    sensors.co2 = NAN;
+  }
   sensors.last_read = millis();
 
   Serial.println("===== SENSOR READINGS =====");
@@ -544,8 +597,12 @@ void evaluate_conditions() {
   conditions.water_temp_valid = sensors.water_temp > 0.0f && sensors.water_temp <= 60.0f;
   conditions.ph_valid = analog_converter_available && sensors.ph > 0.0f && sensors.ph <= 14.0f;
   conditions.do_valid = analog_converter_available && sensors.do_value > 0.0f && sensors.do_value <= 20.0f;
-  conditions.turbidity_valid = sensors.turbidity >= 0.0f && sensors.turbidity <= 4095.0f;
-  conditions.required_sensors_valid = conditions.water_temp_valid && conditions.ph_valid && conditions.do_valid && conditions.turbidity_valid;
+  conditions.turbidity_valid = turbidity_read_valid;
+  conditions.co2_valid = co2_read_valid;
+  const bool alarm_limits_configured = TURBIDITY_RANGE_MAX_NTU > 0.0f && TURBIDITY_ALARM_NTU > 0.0f &&
+                                       TURBIDITY_ALARM_NTU <= TURBIDITY_RANGE_MAX_NTU;
+  conditions.required_sensors_valid = conditions.water_temp_valid && conditions.ph_valid && conditions.do_valid &&
+                                      conditions.turbidity_valid && alarm_limits_configured;
   conditions.sensor_fault_active = !conditions.required_sensors_valid;
 
   conditions.temp_high = conditions.water_temp_valid && sensors.water_temp > rule->temp_max;
@@ -555,8 +612,7 @@ void evaluate_conditions() {
   conditions.ph_alarm = conditions.ph_valid && (sensors.ph < rule->ph_min || sensors.ph > rule->ph_max);
   conditions.do_low = conditions.do_valid && sensors.do_value < rule->do_min;
   conditions.do_critical = conditions.do_valid && sensors.do_value <= rule->do_critical;
-  conditions.co2_high = sensors.co2 > rule->co2_max;
-  conditions.turbidity_high = conditions.turbidity_valid && sensors.turbidity > rule->turbidity_max;
+  conditions.turbidity_high = conditions.turbidity_valid && TURBIDITY_ALARM_NTU > 0.0f && sensors.turbidity > TURBIDITY_ALARM_NTU;
 
   conditions.any_active_alarm =
       conditions.temp_high ||
@@ -564,7 +620,6 @@ void evaluate_conditions() {
       conditions.ph_alarm ||
       conditions.do_low ||
       conditions.do_critical ||
-      conditions.co2_high ||
       conditions.turbidity_high;
 
   conditions.critical_condition_active =
@@ -678,11 +733,6 @@ void apply_species_rules() {
 
   if (conditions.temp_high) {
     circulation_on = true;
-  }
-
-  if (conditions.co2_high) {
-    pump_on = true;
-    aerator_on = true;
   }
 
   if (conditions.do_valid && sensors.do_value < rule->do_min + 0.5f) {
@@ -811,8 +861,8 @@ void publish_sensor_data() {
   mqtt_client.publish(MQTT_TOPIC_WATER_TEMP, String(sensors.water_temp, 2).c_str(), true);
   mqtt_client.publish(MQTT_TOPIC_PH, String(sensors.ph, 2).c_str(), true);
   mqtt_client.publish(MQTT_TOPIC_DO, String(sensors.do_value, 2).c_str(), true);
-  mqtt_client.publish(MQTT_TOPIC_CO2, String(sensors.co2, 2).c_str(), true);
-  mqtt_client.publish(MQTT_TOPIC_TURBIDITY, String(sensors.turbidity, 0).c_str(), true);
+  mqtt_client.publish(MQTT_TOPIC_CO2, conditions.co2_valid ? String(sensors.co2, 2).c_str() : "unknown", true);
+  mqtt_client.publish(MQTT_TOPIC_TURBIDITY, conditions.turbidity_valid ? String(sensors.turbidity, 1).c_str() : "unknown", true);
   mqtt_client.publish(MQTT_TOPIC_AIR_TEMP, String(sensors.air_temp, 2).c_str(), true);
   mqtt_client.publish(MQTT_TOPIC_HUMIDITY, String(sensors.air_humidity, 2).c_str(), true);
   mqtt_client.publish(MQTT_TOPIC_LIGHT, String(sensors.light, 0).c_str(), true);

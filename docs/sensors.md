@@ -1,5 +1,10 @@
 # Sensor Specifications & Calibration
 
+For the DC812 branch, turbidity and dissolved CO2 are read from AGRINOVO
+TUR-100 and CO2-100 over RS485, not through ESP32 analog inputs or ADS1115.
+See [wiring.md](wiring.md) for addresses, wiring, calibration and required
+site-specific turbidity alarm limit.
+
 ## Temperature Sensor (DS18B20)
 
 ### Specifications
@@ -13,9 +18,9 @@
 ### Wiring
 ```
 DS18B20
-  ├─ VCC (Red) → 3.3V or 5V
+  ├─ VCC (Red) → 3.3V
   ├─ GND (Black) → GND
-  └─ DATA (Yellow) → GPIO4 (with 4.7k pull-up to VCC)
+  └─ DATA (Yellow) → GPIO4 (with 4.7k pull-up to 3.3V)
 ```
 
 ### Calibration

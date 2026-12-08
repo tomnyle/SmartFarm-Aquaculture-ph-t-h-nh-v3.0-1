@@ -116,6 +116,15 @@
 #define DO_CALIBRATION_VALUE_100 8.6f
 #define ANALOG_SENSOR_MAX_VOLTAGE 3.3f
 
+// Configure each probe with a distinct Modbus address before sharing the bus.
+#define TURBIDITY_MODBUS_ADDRESS 1
+#define CO2_MODBUS_ADDRESS 2
+#define SENSOR_MODBUS_BAUD 9600
+
+// Set a site-specific, calibrated turbidity alarm limit before enabling outputs.
+#define TURBIDITY_RANGE_MAX_NTU 4000.0f
+#define TURBIDITY_ALARM_NTU 0.0f
+
 // ==================== OTA UPDATE ====================
 #define OTA_ENABLED false
 #define OTA_PORT 3232
