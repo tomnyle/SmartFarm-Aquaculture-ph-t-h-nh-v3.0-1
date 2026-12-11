@@ -95,6 +95,9 @@ The Aquaculture Controller is designed to manage family pond conditions autonomo
 - Ignores rules
 - Accepts direct commands from MQTT
 - Used for testing and emergency control
+- Manual relay commands do not require valid sensor readings. ON is still
+  blocked in SAFE mode or while `SENSOR_TEST_MODE` is enabled; OFF remains
+  available.
 
 ### SCHEDULE Mode
 - Executes predefined time-based commands

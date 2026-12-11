@@ -22,6 +22,10 @@ enum RelayTestStatusId {
   RELAY_TEST_FAILED = 3
 };
 
+inline bool manualOutputsAllowed(bool safe_mode, bool sensor_test_mode_enabled) {
+  return !safe_mode && !sensor_test_mode_enabled;
+}
+
 enum ProfileBlockReason : uint16_t {
   BLOCK_REQUIRED_SENSOR_INVALID = 1 << 0,
   BLOCK_SENSOR_FAULT_ACTIVE = 1 << 1,

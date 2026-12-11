@@ -417,7 +417,15 @@ void mqtt_callback(char* topic, byte* payload, unsigned int length) {
     if (!parse_boolean_message(message, requested_state)) {
       return;
     }
-    copy_text(current_mode, sizeof(current_mode), "MANUAL");
+    const bool safe_mode = strcmp(current_mode, "SAFE") == 0;
+    if (safe_mode && requested_state) {
+      Serial.println("[SAFETY] Rejected relay ON command while SAFE mode is active");
+      publish_output_state();
+      return;
+    }
+    if (!safe_mode) {
+      copy_text(current_mode, sizeof(current_mode), "MANUAL");
+    }
     handle_output_command(output_name, requested_state);
     publish_output_state();
     return;
@@ -629,9 +637,12 @@ void evaluate_conditions() {
 }
 
 void update_operation_profile_state(bool force_publish) {
+  const bool safe_mode = strcmp(current_mode, "SAFE") == 0;
+  const bool manual_mode = strcmp(current_mode, "MANUAL") == 0;
   bool any_output_active = outputs.pump || outputs.aerator || outputs.circulation || outputs.feeder ||
                            outputs.valve || outputs.light || outputs.spare1 || outputs.spare2;
-  external_outputs_locked = strcmp(current_mode, "SAFE") == 0 || (any_output_active && requested_profile != actual_profile);
+  external_outputs_locked = safe_mode ||
+                            (!manual_mode && any_output_active && requested_profile != actual_profile);
   ProfileEligibilityInputs inputs = {
       conditions.required_sensors_valid,
       conditions.sensor_fault_active,
@@ -649,7 +660,10 @@ void update_operation_profile_state(bool force_publish) {
   requested_blockers = evaluation.requested_blockers;
   production_blockers = evaluation.production_blockers;
   display_blockers = requested_profile == PROFILE_SENSOR_TEST ? production_blockers : requested_blockers;
-  outputs_locked = external_outputs_locked || SENSOR_TEST_MODE || actual_profile == PROFILE_SENSOR_TEST;
+  outputs_locked = external_outputs_locked ||
+                   (manual_mode
+                        ? !manualOutputsAllowed(safe_mode, SENSOR_TEST_MODE)
+                        : SENSOR_TEST_MODE || actual_profile == PROFILE_SENSOR_TEST);
 
   buildReasonList(display_blockers, false, block_codes, sizeof(block_codes));
   buildReasonList(display_blockers, true, block_summary, sizeof(block_summary));
@@ -815,7 +829,12 @@ void set_output(const char* name, bool state) {
 }
 
 bool handle_output_command(const char* output_name, bool requested_state) {
-  if (requested_state && outputs_locked) {
+  const bool manual_mode = strcmp(current_mode, "MANUAL") == 0;
+  const bool safe_mode = strcmp(current_mode, "SAFE") == 0;
+  const bool output_blocked = manual_mode
+      ? !manualOutputsAllowed(safe_mode, SENSOR_TEST_MODE)
+      : outputs_locked;
+  if (requested_state && output_blocked) {
     Serial.print("[TEST] Suppressed ON command for ");
     Serial.println(output_name);
     set_output(output_name, false);

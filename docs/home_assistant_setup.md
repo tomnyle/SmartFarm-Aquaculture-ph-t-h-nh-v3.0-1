@@ -188,7 +188,7 @@ mosquitto_pub -h 192.168.1.100 -u user -P pass -t 'smartfarm/aquaculture/control
 3. Monitor MQTT broker CPU load
 
 ### Commands not working?
-1. Verify ESP32 is in MANUAL or SCHEDULE mode (not SAFE)
+1. Verify ESP32 is in MANUAL or SCHEDULE mode (not SAFE); MANUAL ON also requires `SENSOR_TEST_MODE=false`
 2. Check MQTT subscriptions are active
 3. Look at serial monitor for incoming messages
 

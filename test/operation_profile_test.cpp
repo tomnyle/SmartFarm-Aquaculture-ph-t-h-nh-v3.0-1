@@ -16,6 +16,10 @@ static ProfileEligibilityInputs baseInputs() {
 }
 
 int main() {
+  assert(manualOutputsAllowed(false, false));
+  assert(!manualOutputsAllowed(true, false));
+  assert(!manualOutputsAllowed(false, true));
+
   {
     ProfileEligibilityInputs inputs = baseInputs();
     inputs.required_sensors_valid = false;
