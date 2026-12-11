@@ -52,7 +52,7 @@ Edit `include/app_config.h`:
 - MQTT Broker Address
 - Device Name & Location
 - pH and dissolved-oxygen calibration voltage points
-- RS485 sensor addresses and the site-specific turbidity alarm limit
+- RS485 sensor addresses and the shrimp/freshwater turbidity alert thresholds in `include/species_rules.h`
 - `SENSOR_TEST_MODE` (`false` permits profile eligibility checks; leave `true` during sensor-only checkout)
 
 ### 3. Build & Upload
@@ -166,6 +166,7 @@ Each species has predefined parameter ranges:
 Core retained topics:
 
 - `smartfarm/aquaculture/sensor/*` - Sensor readings
+- `smartfarm/aquaculture/sensor/turbidity_status` - Turbidity status based on the active species profile
 - `smartfarm/aquaculture/output/*` - Output states
 - `smartfarm/aquaculture/control/*/set` - Output commands
 - `smartfarm/aquaculture/config/mode/set|state`

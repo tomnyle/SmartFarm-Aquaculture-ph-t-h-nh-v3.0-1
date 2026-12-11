@@ -32,6 +32,7 @@
 #define MQTT_TOPIC_WATER_TEMP "smartfarm/aquaculture/sensor/water_temp"
 #define MQTT_TOPIC_PH "smartfarm/aquaculture/sensor/ph"
 #define MQTT_TOPIC_TURBIDITY "smartfarm/aquaculture/sensor/turbidity"
+#define MQTT_TOPIC_TURBIDITY_STATUS "smartfarm/aquaculture/sensor/turbidity_status"
 #define MQTT_TOPIC_DO "smartfarm/aquaculture/sensor/do"
 #define MQTT_TOPIC_CO2 "smartfarm/aquaculture/sensor/co2"
 #define MQTT_TOPIC_AIR_TEMP "smartfarm/aquaculture/sensor/air_temp"
@@ -121,9 +122,7 @@
 #define CO2_MODBUS_ADDRESS 2
 #define SENSOR_MODBUS_BAUD 9600
 
-// Set a site-specific, calibrated turbidity alarm limit before enabling outputs.
-#define TURBIDITY_RANGE_MAX_NTU 4000.0f
-#define TURBIDITY_ALARM_NTU 0.0f
+#define TURBIDITY_RANGE_MAX_NTU 400.0f
 
 // ==================== OTA UPDATE ====================
 #define OTA_ENABLED false

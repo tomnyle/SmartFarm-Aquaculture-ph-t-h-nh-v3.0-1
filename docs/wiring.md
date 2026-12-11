@@ -64,6 +64,10 @@ calibration, relay wiring, and safeguards have been verified on the actual board
   red/black wires from a 9-27 V DC supply. Use a supply within both ranges, and
   connect power ground to the board/transceiver signal ground as required.
   Do not connect sensor supply wires to the A/B terminals.
+- PCB proposal for the TUR-100 connector `J_TUR100`: 4-pin terminal, pin 1 =
+  +12 V sensor supply, pin 2 = sensor GND, pin 3 = RS485 A, pin 4 = RS485 B.
+  Protect/fuse the 12 V branch and confirm connector orientation on the PCB.
+  Keep the sensor supply separate from the board's 5 V pin.
 - Both probes default to Modbus address 1. Configure the CO2-100 separately to
   address 2 before joining the bus, or set distinct addresses in
   `include/app_config.h`. Both must use 9600 baud, 8N1. Consult the manufacturer
@@ -71,10 +75,13 @@ calibration, relay wiring, and safeguards have been verified on the actual board
 - The GPIO18/19/32 RS485 mapping is based on an X8 example; confirm it on the
   actual board revision before use. Verify A/B polarity and bus termination for
   the installation. Do not assume the header TX2/RX2 pads are RS485 A/B.
-- TUR-100 reports NTU; calibrate it per the manufacturer's instructions.
-  Set `TURBIDITY_RANGE_MAX_NTU` to the ordered probe's range and
-  `TURBIDITY_ALARM_NTU` for the species and installation after calibration;
-  the zero alarm default deliberately blocks output profiles. The former raw
+- TUR-100 reports NTU; this build is configured for the ordered 0-400 NTU
+  variant. If another range is ordered, update `TURBIDITY_RANGE_MAX_NTU` to
+  match. Calibrate per the manufacturer's instructions. Initial alert levels
+  are maintained separately for shrimp and freshwater fish in
+  `include/species_rules.h`: >20 NTU watch, >50 warning, >100 high, >200
+  critical. Both profiles start with these same trial values; tune them from
+  pond measurements and species-specific operating guidance. The former raw
   ADC turbidity thresholds are not NTU limits.
 - TUR-100 is required for output profiles. A failed Modbus read invalidates its
   current measurement and locks outputs; verify this with a disconnected probe.

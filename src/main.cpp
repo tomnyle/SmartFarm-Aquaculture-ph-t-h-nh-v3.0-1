@@ -84,6 +84,7 @@ struct ConditionState {
   bool do_low;
   bool do_critical;
   bool turbidity_high;
+  bool turbidity_critical;
   bool any_active_alarm;
   bool critical_condition_active;
 };
@@ -190,10 +191,6 @@ void setup() {
   co2Probe.postTransmission(rs485Receive);
   sensors.turbidity = NAN;
   sensors.co2 = NAN;
-  if (TURBIDITY_RANGE_MAX_NTU <= 0.0f || TURBIDITY_ALARM_NTU <= 0.0f ||
-      TURBIDITY_ALARM_NTU > TURBIDITY_RANGE_MAX_NTU) {
-    Serial.println("[WARN] Set valid turbidity range and alarm limit; outputs remain locked");
-  }
   Serial.println("[WARN] CO2-100 is for reference only; direct pond readings may be invalid");
 
   analog_converter_available = analogConverter.begin(ADS1115_I2C_ADDRESS, &Wire);
@@ -347,6 +344,7 @@ void publish_mqtt_discovery() {
   publish_discovery_sensor("aquaculture_do", "Aquaculture Dissolved Oxygen", MQTT_TOPIC_DO, "mdi:water", "mg/L");
   publish_discovery_sensor("aquaculture_co2", "Aquaculture CO2 (reference only)", MQTT_TOPIC_CO2, "mdi:molecule-co2", "ppm");
   publish_discovery_sensor("aquaculture_turbidity", "Aquaculture Turbidity", MQTT_TOPIC_TURBIDITY, "mdi:water-opacity", "NTU");
+  publish_discovery_sensor("aquaculture_turbidity_status", "Aquaculture Turbidity Status", MQTT_TOPIC_TURBIDITY_STATUS, "mdi:alert");
   publish_discovery_sensor("aquaculture_air_temp", "Aquaculture Air Temperature", MQTT_TOPIC_AIR_TEMP, "mdi:thermometer", "°C", "temperature");
   publish_discovery_sensor("aquaculture_humidity", "Aquaculture Humidity", MQTT_TOPIC_HUMIDITY, "mdi:water-percent", "%", "humidity");
   publish_discovery_sensor("aquaculture_light", "Aquaculture Light Level", MQTT_TOPIC_LIGHT, "mdi:lightbulb", "lux", "illuminance");
@@ -599,8 +597,8 @@ void evaluate_conditions() {
   conditions.do_valid = analog_converter_available && sensors.do_value > 0.0f && sensors.do_value <= 20.0f;
   conditions.turbidity_valid = turbidity_read_valid;
   conditions.co2_valid = co2_read_valid;
-  const bool alarm_limits_configured = TURBIDITY_RANGE_MAX_NTU > 0.0f && TURBIDITY_ALARM_NTU > 0.0f &&
-                                       TURBIDITY_ALARM_NTU <= TURBIDITY_RANGE_MAX_NTU;
+  const TurbidityThresholds* turbidity_thresholds = getTurbidityThresholds(current_species);
+  const bool alarm_limits_configured = areTurbidityThresholdsValid(*turbidity_thresholds, TURBIDITY_RANGE_MAX_NTU);
   conditions.required_sensors_valid = conditions.water_temp_valid && conditions.ph_valid && conditions.do_valid &&
                                       conditions.turbidity_valid && alarm_limits_configured;
   conditions.sensor_fault_active = !conditions.required_sensors_valid;
@@ -612,7 +610,8 @@ void evaluate_conditions() {
   conditions.ph_alarm = conditions.ph_valid && (sensors.ph < rule->ph_min || sensors.ph > rule->ph_max);
   conditions.do_low = conditions.do_valid && sensors.do_value < rule->do_min;
   conditions.do_critical = conditions.do_valid && sensors.do_value <= rule->do_critical;
-  conditions.turbidity_high = conditions.turbidity_valid && TURBIDITY_ALARM_NTU > 0.0f && sensors.turbidity > TURBIDITY_ALARM_NTU;
+  conditions.turbidity_high = conditions.turbidity_valid && sensors.turbidity > turbidity_thresholds->warning;
+  conditions.turbidity_critical = conditions.turbidity_valid && sensors.turbidity > turbidity_thresholds->critical;
 
   conditions.any_active_alarm =
       conditions.temp_high ||
@@ -625,7 +624,8 @@ void evaluate_conditions() {
   conditions.critical_condition_active =
       conditions.do_critical ||
       conditions.temp_critical_low ||
-      conditions.temp_critical_high;
+      conditions.temp_critical_high ||
+      conditions.turbidity_critical;
 }
 
 void update_operation_profile_state(bool force_publish) {
@@ -863,6 +863,10 @@ void publish_sensor_data() {
   mqtt_client.publish(MQTT_TOPIC_DO, String(sensors.do_value, 2).c_str(), true);
   mqtt_client.publish(MQTT_TOPIC_CO2, conditions.co2_valid ? String(sensors.co2, 2).c_str() : "unknown", true);
   mqtt_client.publish(MQTT_TOPIC_TURBIDITY, conditions.turbidity_valid ? String(sensors.turbidity, 1).c_str() : "unknown", true);
+  const TurbidityThresholds* turbidity_thresholds = getTurbidityThresholds(current_species);
+  mqtt_client.publish(MQTT_TOPIC_TURBIDITY_STATUS,
+                      conditions.turbidity_valid ? turbidityStatus(sensors.turbidity, *turbidity_thresholds) : "unavailable",
+                      true);
   mqtt_client.publish(MQTT_TOPIC_AIR_TEMP, String(sensors.air_temp, 2).c_str(), true);
   mqtt_client.publish(MQTT_TOPIC_HUMIDITY, String(sensors.air_humidity, 2).c_str(), true);
   mqtt_client.publish(MQTT_TOPIC_LIGHT, String(sensors.light, 0).c_str(), true);
